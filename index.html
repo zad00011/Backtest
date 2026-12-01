@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Analizador de Backtest</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: una columna de trabajo. Carga de reporte, metricas, curva de balance, desglose, simulador de fondeo. Numeros en mono, etiquetas en sans. */
+:root {
+  --bg: #F3F5F3;
+  --surface: #FFFFFF;
+  --ink: #15201E;
+  --muted: #586664;
+  --line: #D8DFDC;
+  --accent: #0D7A65;
+  --accent-ink: #FFFFFF;
+  --pos: #1A7F4A;
+  --neg: #BD3A2C;
+  --warn: #A8680F;
+  --soft: #E8EFEC;
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F1514; --surface: #172120; --ink: #E7EEEB; --muted: #96A4A1; --line: #2B3937;
+    --accent: #3CC4A5; --accent-ink: #07211B; --pos: #4EC58B; --neg: #F27C6E; --warn: #E3B24C; --soft: #1F2C2A;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F1514; --surface: #172120; --ink: #E7EEEB; --muted: #96A4A1; --line: #2B3937;
+  --accent: #3CC4A5; --accent-ink: #07211B; --pos: #4EC58B; --neg: #F27C6E; --warn: #E3B24C; --soft: #1F2C2A;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: var(--font-sans); font-size: 15px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 56px;
+}
+.wrap { max-width: 980px; margin: 0 auto; display: grid; gap: 20px; }
+h1 { font-size: clamp(26px, 6vw, 34px); line-height: 1.1; margin: 0; letter-spacing: -.01em; font-weight: 600; text-wrap: balance; }
+h2 { font-size: 18px; margin: 0 0 4px; font-weight: 600; }
+p { margin: 0; }
+.muted { color: var(--muted); }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.eyebrow { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; min-width: 0; }
+.head { display: grid; gap: 8px; }
+.pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--soft); color: var(--muted); }
+.pill.ex { background: var(--warn); color: #fff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .pill.ex { color: #1c1404; } }
+:root[data-theme="dark"] .pill.ex { color: #1c1404; }
+
+/* Loader */
+.drop {
+  border: 2px dashed var(--line); border-radius: 10px; padding: 22px 16px; text-align: center;
+  display: grid; gap: 10px; justify-items: center; background: var(--bg);
+}
+.drop.over { border-color: var(--accent); background: var(--soft); }
+.btn {
+  font: inherit; font-weight: 600; font-size: 14px; cursor: pointer; border-radius: 8px; padding: 10px 16px;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink);
+}
+.btn.ghost { background: transparent; color: var(--accent); }
+.how { margin-top: 12px; font-size: 13px; color: var(--muted); }
+.how b { color: var(--ink); font-weight: 600; }
+.info { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); margin-top: 12px; }
+.info b { color: var(--ink); font-weight: 500; }
+.msg { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: var(--soft); font-size: 14px; }
+.msg.bad { border-left: 4px solid var(--neg); }
+
+/* Tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+.tile .l { font-size: 12px; color: var(--muted); font-weight: 600; }
+.tile .v { font-family: var(--font-mono); font-size: 24px; font-weight: 500; margin-top: 4px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tile .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.pos { color: var(--pos); } .neg { color: var(--neg); }
+
+/* Charts */
+.chart { width: 100%; }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart text { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+
+/* Breakdown */
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+td { padding: 7px 8px; border-bottom: 1px solid var(--line); }
+td.n, th.n { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; }
+.bar { display: inline-block; height: 8px; border-radius: 2px; vertical-align: middle; min-width: 2px; }
+
+/* Sim */
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 14px 0; }
+label.f { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+label.f input, label.f select {
+  font: inherit; font-size: 15px; font-weight: 400; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; width: 100%; min-width: 0;
+}
+.verdict { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 14px; border-radius: 10px; background: var(--soft); }
+.badge { font-weight: 700; font-size: 15px; padding: 5px 12px; border-radius: 6px; color: #fff; }
+.badge.pass { background: var(--pos); } .badge.fail { background: var(--neg); } .badge.open { background: var(--warn); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .badge { color: #0c1210; } }
+:root[data-theme="dark"] .badge { color: #0c1210; }
+.stack { display: flex; height: 22px; border-radius: 6px; overflow: hidden; margin: 10px 0 6px; background: var(--line); }
+.stack i { display: block; height: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; background: var(--c); }
+details { font-size: 14px; }
+summary { cursor: pointer; font-weight: 600; }
+details p { margin-top: 8px; color: var(--muted); }
+footer.note { font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+
+
+<div class="wrap">
+  <header class="head">
+    <div class="eyebrow">MetaTrader 5 · Strategy Tester</div>
+    <h1>Analizador de Backtest</h1>
+    <p class="muted">Carga el reporte HTML de tu prueba y mira cuánto ganó, cuánto cayó la cuenta y si habría pasado una cuenta de fondeo. Todo se calcula en tu navegador y el archivo no se sube a ningún servidor.</p>
+  </header>
+
+  <section class="card" aria-labelledby="t-load">
+    <h2 id="t-load">1. Cargar el reporte</h2>
+    <div class="drop" id="drop">
+      <div>Arrastra aquí el archivo <b>.html</b> del reporte</div>
+      <button class="btn" id="pick" type="button">Elegir archivo</button>
+      <input id="file" type="file" accept=".html,.htm,text/html" hidden>
+      <button class="btn ghost" id="sample" type="button">Ver con datos de ejemplo</button>
+    </div>
+    <p class="how"><b>Cómo sacar el reporte:</b> en MT5, abajo en el Strategy Tester, pestaña <b>Backtest</b> (o Overview), clic derecho, <b>Report</b>, <b>HTML</b>. Se guarda un archivo <span class="mono">ReportTester-….html</span>.</p>
+    <div id="info" class="info"></div>
+    <div id="msg" hidden></div>
+  </section>
+
+  <section id="results" class="wrap" style="gap:20px">
+    <div class="tiles" id="tiles"></div>
+
+    <div class="card">
+      <h2>Balance operación por operación</h2>
+      <p class="muted" id="curveSub"></p>
+      <div class="chart" id="chartBal"></div>
+      <h2 style="margin-top:16px">Caída desde el máximo (drawdown)</h2>
+      <p class="muted">Qué tan abajo estuvo la cuenta respecto a su mejor momento. Es el dato que más dice sobre el riesgo.</p>
+      <div class="chart" id="chartDD"></div>
+    </div>
+
+    <div class="two">
+      <div class="card">
+        <h2>Por mes</h2>
+        <div class="scroll"><table id="tMonth"></table></div>
+      </div>
+      <div class="card">
+        <h2>Compras y ventas</h2>
+        <div class="scroll"><table id="tDir"></table></div>
+        <h2 style="margin-top:18px">Rachas</h2>
+        <div class="scroll"><table id="tStreak"></table></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="t-sim">
+    <h2 id="t-sim">2. Simulador de cuenta de fondeo</h2>
+    <p class="muted">Aplica las reglas típicas de una prueba de fondeo a las operaciones del reporte. Ajusta los valores a las reglas de la empresa que te interese.</p>
+    <div class="controls">
+      <label class="f">Tamaño de la cuenta (USD)<input id="sSize" type="number" min="1" step="any" value="10000"></label>
+      <label class="f">Objetivo de ganancia (%)<input id="sTarget" type="number" min="0.1" step="any" value="8"></label>
+      <label class="f">Pérdida diaria máxima (%)<input id="sDaily" type="number" min="0.1" step="any" value="5"></label>
+      <label class="f">Pérdida máxima total (%)<input id="sMax" type="number" min="0.1" step="any" value="10"></label>
+      <label class="f">Tipo de pérdida máxima
+        <select id="sType"><option value="static">Fija (sobre el capital inicial)</option><option value="trail">Móvil (sigue al máximo)</option></select>
+      </label>
+      <label class="f">Días mínimos con operaciones<input id="sDays" type="number" min="0" step="1" value="4"></label>
+    </div>
+    <div id="simOut"></div>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Cómo leer estos números</summary>
+      <p><b>Profit Factor:</b> ganancias totales divididas entre pérdidas totales. Mayor que 1 gana, menor que 1 pierde.</p>
+      <p><b>Drawdown:</b> la mayor caída de la cuenta desde su punto más alto. Si fue de 30 %, la cuenta llegó a perder casi un tercio antes de recuperarse.</p>
+      <p><b>Pago esperado:</b> cuánto gana o pierde en promedio cada operación. Si es negativo, la estrategia pierde a la larga.</p>
+      <p><b>Simulador:</b> escala las operaciones al tamaño de cuenta que elijas, como si usaras un lote proporcional. "Desde cada día de inicio" repite la prueba empezando en cada día distinto, para ver si el resultado fue suerte de una fecha.</p>
+    </details>
+  </section>
+
+  <footer class="note">
+    Límites: los cálculos usan solo operaciones cerradas, así que no ven las caídas flotantes dentro de una operación. Un backtest no garantiza resultados futuros y esto no es asesoría financiera.
+  </footer>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { trades: [], deposit: 100, meta: {}, example: true };
+
+  /* ---------- utilidades ---------- */
+  function num(s) {
+    s = String(s == null ? "" : s).replace(/[\s ]/g, "");
+    if (s === "") return 0;
+    if (s.indexOf(",") !== -1 && s.indexOf(".") === -1) s = s.replace(",", ".");
+    else s = s.replace(/,/g, "");
+    var v = parseFloat(s);
+    return isNaN(v) ? 0 : v;
+  }
+  function fmt(v, d) {
+    if (d == null) d = 2;
+    if (!isFinite(v)) return "—";
+    return v.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+  function money(v) { return (v < 0 ? "-" : "") + "$" + fmt(Math.abs(v)); }
+  function pct(v) { return fmt(v, 1) + " %"; }
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function dayKey(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+  function parseTime(s) {
+    var m = String(s).trim().match(/(\d{4})[.\-\/](\d{2})[.\-\/](\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+    if (!m) return null;
+    return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+  }
+  function cls(v) { return v > 0 ? "pos" : v < 0 ? "neg" : ""; }
+
+  /* ---------- datos de ejemplo (claramente marcados) ---------- */
+  function seeded(seed) { var s = seed; return function () { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296; }; }
+  function makeExample() {
+    var r = seeded(11), trades = [], d = new Date(2026, 9, 1, 9, 0), n = 0;
+    while (trades.length < 150) {
+      d = new Date(d.getTime() + (1 + Math.floor(r() * 3)) * 3600000 + Math.floor(r() * 3600000));
+      if (d.getDay() === 0 || d.getDay() === 6) continue;
+      var win = r() < 0.47, net = win ? 2.2 + r() * 4.6 : -(1.6 + r() * 2.6);
+      trades.push({ t: d, day: dayKey(d), net: Math.round(net * 100) / 100, dir: r() < 0.5 ? "Compra" : "Venta" });
+      n++;
+    }
+    return { trades: trades, deposit: 100, meta: { Expert: "Ejemplo", Symbol: "GOLD", Period: "M5 (datos de ejemplo)", Deposit: "100.00", Leverage: "1:100" } };
+  }
+
+  /* ---------- lectura del reporte de MT5 ---------- */
+  function decode(buf) {
+    var u = new Uint8Array(buf);
+    if (u[0] === 0xFF && u[1] === 0xFE) return new TextDecoder("utf-16le").decode(buf);
+    if (u[0] === 0xFE && u[1] === 0xFF) return new TextDecoder("utf-16be").decode(buf);
+    var zeros = 0, lim = Math.min(u.length, 400);
+    for (var i = 1; i < lim; i += 2) if (u[i] === 0) zeros++;
+    if (zeros > lim / 6) return new TextDecoder("utf-16le").decode(buf);
+    return new TextDecoder("utf-8").decode(buf);
+  }
+  function parseReport(text) {
+    var doc = new DOMParser().parseFromString(text, "text/html");
+    var rows = Array.prototype.slice.call(doc.querySelectorAll("tr"));
+    var meta = {};
+    var labels = { "expert": "Expert", "symbol": "Symbol", "period": "Period", "initial deposit": "Deposit", "leverage": "Leverage",
+                   "asesor": "Expert", "simbolo": "Symbol", "símbolo": "Symbol", "periodo": "Period", "período": "Period", "depósito inicial": "Deposit", "apalancamiento": "Leverage" };
+    rows.forEach(function (tr) {
+      var tds = tr.querySelectorAll("td");
+      for (var i = 0; i < tds.length - 1; i++) {
+        var t = tds[i].textContent.trim().toLowerCase();
+        if (t.slice(-1) === ":" && labels[t.slice(0, -1)] && !meta[labels[t.slice(0, -1)]]) {
+          meta[labels[t.slice(0, -1)]] = tds[i + 1].textContent.trim();
+        }
+      }
+    });
+    // Encabezado de la tabla de deals
+    var hi = -1, cols = {};
+    for (var r = 0; r < rows.length; r++) {
+      var cells = Array.prototype.map.call(rows[r].children, function (c) { return c.textContent.trim().toLowerCase(); });
+      var find = function (re) { for (var k = 0; k < cells.length; k++) if (re.test(cells[k])) return k; return -1; };
+      var c = { time: find(/^(time|hora|fecha)/), type: find(/^(type|tipo)/), dir: find(/^(direction|direcci)/),
+                comm: find(/(commission|comisi)/), swap: find(/^swap/), profit: find(/^(profit|benef|ganan)/), bal: find(/^(balance|saldo)/) };
+      if (c.time >= 0 && c.type >= 0 && c.dir >= 0 && c.profit >= 0 && c.bal >= 0) { hi = r; cols = c; break; }
+    }
+    if (hi < 0) return { error: "No encontré la tabla de operaciones (Deals). Revisa que sea el reporte HTML del Strategy Tester." , meta: meta };
+
+    var trades = [], pending = 0, deposit = null, w;
+    for (var j = hi + 1; j < rows.length; j++) {
+      var tds2 = rows[j].children;
+      if (tds2.length < 10) continue;
+      var type = tds2[cols.type].textContent.trim().toLowerCase();
+      var dir = tds2[cols.dir].textContent.trim().toLowerCase();
+      var comm = cols.comm >= 0 ? num(tds2[cols.comm].textContent) : 0;
+      var swp = cols.swap >= 0 ? num(tds2[cols.swap].textContent) : 0;
+      var prof = num(tds2[cols.profit].textContent);
+      if (/balance|saldo/.test(type)) { if (deposit === null) deposit = prof; continue; }
+      var isBuy = /buy|compra/.test(type), isSell = /sell|venta/.test(type);
+      if (!isBuy && !isSell) continue;
+      var net = prof + comm + swp;
+      var isOut = /out|salida/.test(dir);
+      if (!isOut) { pending += net; continue; }
+      var when = parseTime(tds2[cols.time].textContent);
+      if (!when) continue;
+      trades.push({ t: when, day: dayKey(when), net: Math.round((net + pending) * 100) / 100, dir: isSell ? "Compra" : "Venta" });
+      pending = 0;
+    }
+    if (deposit === null) deposit = num(meta.Deposit) || 100;
+    return { trades: trades, deposit: deposit, meta: meta };
+  }
+
+  /* ---------- metricas ---------- */
+  function metrics(trades, deposit) {
+    var m = { n: trades.length, net: 0, gp: 0, gl: 0, wins: 0, curve: [], dd: [], maxDD: 0, maxDDpct: 0, bestT: 0, worstT: 0,
+              maxLossStreak: 0, maxLossStreakAmt: 0, maxWinStreak: 0, maxWinStreakAmt: 0 };
+    var bal = deposit, peak = deposit, ls = 0, lsAmt = 0, ws = 0, wsAmt = 0;
+    m.curve.push(bal); m.dd.push(0);
+    trades.forEach(function (t) {
+      m.net += t.net;
+      if (t.net > 0) { m.gp += t.net; m.wins++; ws++; wsAmt += t.net; ls = 0; lsAmt = 0; }
+      else { m.gl += t.net; ls++; lsAmt += t.net; ws = 0; wsAmt = 0; }
+      if (ls > m.maxLossStreak) { m.maxLossStreak = ls; m.maxLossStreakAmt = lsAmt; }
+      if (ws > m.maxWinStreak) { m.maxWinStreak = ws; m.maxWinStreakAmt = wsAmt; }
+      if (t.net > m.bestT) m.bestT = t.net;
+      if (t.net < m.worstT) m.worstT = t.net;
+      bal += t.net;
+      if (bal > peak) peak = bal;
+      var dd = peak - bal, ddp = peak > 0 ? dd / peak * 100 : 0;
+      if (dd > m.maxDD) m.maxDD = dd;
+      if (ddp > m.maxDDpct) m.maxDDpct = ddp;
+      m.curve.push(bal); m.dd.push(-ddp);
+    });
+    var wl = m.n - m.wins;
+    m.winRate = m.n ? m.wins / m.n * 100 : 0;
+    m.pf = m.gl < 0 ? m.gp / Math.abs(m.gl) : (m.gp > 0 ? Infinity : 0);
+    m.avgWin = m.wins ? m.gp / m.wins : 0;
+    m.avgLoss = wl ? m.gl / wl : 0;
+    m.payoff = m.avgLoss < 0 ? m.avgWin / Math.abs(m.avgLoss) : 0;
+    m.expect = m.n ? m.net / m.n : 0;
+    m.final = bal;
+    return m;
+  }
+
+  /* ---------- graficos (SVG a ancho real) ---------- */
+  function niceStep(raw) {
+    var p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+    return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
+  }
+  function drawLine(el, ys, opt) {
+    var W = Math.max(280, el.clientWidth || 600), H = opt.h || 220;
+    var padL = 56, padR = 12, padT = 12, padB = 26, n = ys.length;
+    if (n < 2) { el.innerHTML = '<p class="muted" style="padding:12px 0">Sin operaciones para dibujar.</p>'; return; }
+    var lo = Math.min.apply(null, ys), hi = Math.max.apply(null, ys);
+    if (opt.include != null) { lo = Math.min(lo, opt.include); hi = Math.max(hi, opt.include); }
+    if (hi === lo) { hi += 1; lo -= 1; }
+    var step = niceStep((hi - lo) / 4), y0 = Math.floor(lo / step) * step, y1 = Math.ceil(hi / step) * step;
+    var X = function (i) { return padL + (W - padL - padR) * i / (n - 1); };
+    var Y = function (v) { return padT + (H - padT - padB) * (1 - (v - y0) / (y1 - y0)); };
+    var s = '<svg viewBox="0 0 ' + W + " " + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="' + opt.label + '">';
+    for (var v = y0; v <= y1 + step / 2; v += step) {
+      s += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="var(--line)" stroke-width="1"/>';
+      s += '<text x="' + (padL - 8) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + opt.fmt(v) + "</text>";
+    }
+    if (opt.include != null) s += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + Y(opt.include) + '" y2="' + Y(opt.include) + '" stroke="var(--muted)" stroke-dasharray="4 4"/>';
+    var d = "";
+    for (var i = 0; i < n; i++) d += (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(ys[i]).toFixed(1);
+    if (opt.area) s += '<path d="' + d + "L" + X(n - 1) + " " + Y(0) + "L" + X(0) + " " + Y(0) + 'Z" fill="' + opt.color + '" fill-opacity=".18"/>';
+    s += '<path d="' + d + '" fill="none" stroke="' + opt.color + '" stroke-width="2" stroke-linejoin="round"/>';
+    s += '<circle cx="' + X(n - 1) + '" cy="' + Y(ys[n - 1]) + '" r="4" fill="' + opt.color + '"/>';
+    s += '<text x="' + padL + '" y="' + (H - 6) + '">' + opt.x0 + '</text><text x="' + (W - padR) + '" y="' + (H - 6) + '" text-anchor="end">' + opt.x1 + "</text></svg>";
+    el.innerHTML = s;
+  }
+
+  /* ---------- pintar resultados ---------- */
+  function tile(l, v, s, c) { return '<div class="tile"><div class="l">' + l + '</div><div class="v ' + (c || "") + '">' + v + '</div><div class="s">' + s + "</div></div>"; }
+
+  function render() {
+    var T = state.trades, m = metrics(T, state.deposit), meta = state.meta;
+    state.m = m;
+    var info = [];
+    ["Expert", "Symbol", "Period", "Deposit", "Leverage"].forEach(function (k) {
+      if (meta[k]) info.push("<span>" + { Expert: "Robot", Symbol: "Símbolo", Period: "Periodo", Deposit: "Depósito", Leverage: "Apalancamiento" }[k] + ": <b></b></span>");
+    });
+    var infoEl = $("info"); infoEl.innerHTML = (state.example ? '<span class="pill ex">DATOS DE EJEMPLO</span>' : "") + info.join("");
+    var bs = infoEl.querySelectorAll("b"), bi = 0;
+    ["Expert", "Symbol", "Period", "Deposit", "Leverage"].forEach(function (k) { if (meta[k]) { bs[bi++].textContent = meta[k]; } });
+
+    var msg = $("msg");
+    if (!T.length) {
+      msg.hidden = false; msg.className = "msg bad";
+      msg.textContent = "Este reporte no tiene operaciones: el robot no abrió ninguna. No es un resultado de la estrategia, es una señal de que algo la bloqueó. Revisa la pestaña Journal del Strategy Tester, la temporalidad (la estrategia fue pensada para M5) y que el robot elegido sea el correcto.";
+    } else { msg.hidden = true; }
+
+    var netC = cls(m.net);
+    $("tiles").innerHTML =
+      tile("Beneficio neto", money(m.net), pct(state.deposit ? m.net / state.deposit * 100 : 0) + " del depósito inicial", netC) +
+      tile("Operaciones", String(m.n), m.wins + " ganadoras, " + (m.n - m.wins) + " perdedoras") +
+      tile("% ganadoras", pct(m.winRate), "de las operaciones cerradas") +
+      tile("Profit Factor", isFinite(m.pf) ? fmt(m.pf) : "∞", "mayor que 1 = gana", m.pf > 1 ? "pos" : m.n ? "neg" : "") +
+      tile("Mayor caída", money(-m.maxDD), pct(m.maxDDpct) + " desde el máximo", m.maxDD > 0 ? "neg" : "") +
+      tile("Pago esperado", money(m.expect), "promedio por operación", cls(m.expect)) +
+      tile("Ganancia media", money(m.avgWin), "de las ganadoras", "pos") +
+      tile("Pérdida media", money(m.avgLoss), "de las perdedoras", m.avgLoss < 0 ? "neg" : "") +
+      tile("Relación G/P", fmt(m.payoff), "ganancia media / pérdida media") +
+      tile("Mejor operación", money(m.bestT), "", m.bestT > 0 ? "pos" : "") +
+      tile("Peor operación", money(m.worstT), "", m.worstT < 0 ? "neg" : "") +
+      tile("Balance final", money(m.final), "inicial " + money(state.deposit));
+
+    var first = T.length ? dayKey(T[0].t) : "", last = T.length ? dayKey(T[T.length - 1].t) : "";
+    $("curveSub").textContent = T.length ? "Del " + first + " al " + last + ". La línea punteada es el depósito inicial." : "";
+    var w = $("chartBal");
+    drawLine(w, m.curve, { color: "var(--accent)", label: "Balance", fmt: function (v) { return "$" + fmt(v, Math.abs(v) < 20 ? 1 : 0); }, include: state.deposit, x0: first, x1: last });
+    drawLine($("chartDD"), m.dd, { color: "var(--neg)", label: "Drawdown", area: true, h: 150, fmt: function (v) { return fmt(v, 0) + "%"; }, include: 0, x0: first, x1: last });
+
+    // Por mes
+    var months = {}, order = [];
+    T.forEach(function (t) {
+      var k = t.day.slice(0, 7);
+      if (!months[k]) { months[k] = { n: 0, w: 0, net: 0 }; order.push(k); }
+      months[k].n++; months[k].net += t.net; if (t.net > 0) months[k].w++;
+    });
+    var maxAbs = 0; order.forEach(function (k) { maxAbs = Math.max(maxAbs, Math.abs(months[k].net)); });
+    var h = "<tr><th>Mes</th><th class=n>Oper.</th><th class=n>% gan.</th><th class=n>Neto</th><th></th></tr>";
+    order.forEach(function (k) {
+      var x = months[k], bw = maxAbs ? Math.round(Math.abs(x.net) / maxAbs * 70) : 0;
+      h += "<tr><td class=mono>" + k + "</td><td class=n>" + x.n + "</td><td class=n>" + fmt(x.w / x.n * 100, 0) + '%</td><td class="n ' + cls(x.net) + '">' + money(x.net) +
+           '</td><td><span class="bar" style="width:' + bw + "px;background:var(--" + (x.net >= 0 ? "pos" : "neg") + ')"></span></td></tr>';
+    });
+    $("tMonth").innerHTML = order.length ? h : "<tr><td class=muted>Sin datos</td></tr>";
+
+    // Compras / ventas
+    var dirs = { Compra: { n: 0, w: 0, net: 0 }, Venta: { n: 0, w: 0, net: 0 } };
+    T.forEach(function (t) { var d = dirs[t.dir]; d.n++; d.net += t.net; if (t.net > 0) d.w++; });
+    var hd = "<tr><th>Tipo</th><th class=n>Oper.</th><th class=n>% gan.</th><th class=n>Neto</th></tr>";
+    ["Compra", "Venta"].forEach(function (k) {
+      var d = dirs[k];
+      hd += "<tr><td>" + k + "s</td><td class=n>" + d.n + "</td><td class=n>" + (d.n ? fmt(d.w / d.n * 100, 0) + "%" : "—") + '</td><td class="n ' + cls(d.net) + '">' + money(d.net) + "</td></tr>";
+    });
+    $("tDir").innerHTML = hd;
+    $("tStreak").innerHTML =
+      "<tr><th>Racha</th><th class=n>Operaciones</th><th class=n>Suma</th></tr>" +
+      "<tr><td>Más ganadas seguidas</td><td class=n>" + m.maxWinStreak + '</td><td class="n pos">' + money(m.maxWinStreakAmt) + "</td></tr>" +
+      "<tr><td>Más perdidas seguidas</td><td class=n>" + m.maxLossStreak + '</td><td class="n neg">' + money(m.maxLossStreakAmt) + "</td></tr>";
+
+    simulate();
+  }
+
+  /* ---------- simulador de fondeo ---------- */
+  function runSim(trades, o, startIdx) {
+    var k = o.size / state.deposit, bal = o.size, peak = o.size, dk = null, dayStart = bal, days = {}, nDays = 0;
+    for (var i = startIdx; i < trades.length; i++) {
+      var t = trades[i];
+      if (t.day !== dk) { dk = t.day; dayStart = bal; }
+      if (!days[t.day]) { days[t.day] = 1; nDays++; }
+      bal += t.net * k;
+      if (bal > peak) peak = bal;
+      if (bal - dayStart <= -o.size * o.daily / 100) return { r: "fail", why: "Pérdida diaria máxima", day: t.day, bal: bal, nDays: nDays, startDay: trades[startIdx].day };
+      var floor = o.trail ? peak - o.size * o.max / 100 : o.size * (1 - o.max / 100);
+      if (bal <= floor) return { r: "fail", why: "Pérdida máxima total", day: t.day, bal: bal, nDays: nDays, startDay: trades[startIdx].day };
+      if (bal >= o.size * (1 + o.target / 100) && nDays >= o.minDays) return { r: "pass", day: t.day, bal: bal, nDays: nDays, startDay: trades[startIdx].day };
+    }
+    return { r: "open", bal: bal, nDays: nDays, startDay: trades.length ? trades[startIdx].day : "" };
+  }
+  function simulate() {
+    var T = state.trades, out = $("simOut");
+    var o = { size: +$("sSize").value, target: +$("sTarget").value, daily: +$("sDaily").value, max: +$("sMax").value,
+              trail: $("sType").value === "trail", minDays: +$("sDays").value || 0 };
+    if (!T.length) { out.innerHTML = '<p class="muted">Carga un reporte con operaciones para simular.</p>'; return; }
+    if (!(o.size > 0) || !(o.target > 0) || !(o.daily > 0) || !(o.max > 0)) { out.innerHTML = '<p class="muted">Completa los valores con números mayores que cero.</p>'; return; }
+
+    var main = runSim(T, o, 0), label = { pass: "APROBADA", fail: "NO APROBADA", open: "SIN TERMINAR" }[main.r];
+    var detail = main.r === "pass" ? "Llegó al objetivo el " + main.day + ", con " + main.nDays + " días de operación."
+      : main.r === "fail" ? main.why + " el " + main.day + " (balance " + money(main.bal) + ")."
+      : "Al final del reporte la cuenta iba en " + money(main.bal) + " (" + pct((main.bal / o.size - 1) * 100) + ") y no llegó al objetivo ni rompió reglas.";
+
+    var starts = [], seen = {};
+    T.forEach(function (t, i) { if (!seen[t.day]) { seen[t.day] = 1; starts.push(i); } });
+    var c = { pass: 0, fail: 0, open: 0 }, daysSum = 0;
+    starts.forEach(function (i) { var r = runSim(T, o, i); c[r.r]++; if (r.r === "pass") daysSum += r.nDays; });
+    var tot = starts.length, pp = c.pass / tot * 100, fp = c.fail / tot * 100, op = c.open / tot * 100;
+
+    out.innerHTML =
+      '<div class="verdict"><span class="badge ' + main.r + '">' + label + '</span><span>Empezando en el primer día del reporte (' + T[0].day + "). " + detail + "</span></div>" +
+      '<h2 style="margin-top:18px">Empezando desde cada día distinto</h2>' +
+      '<p class="muted">Repite la prueba ' + tot + " veces, una por cada día de inicio posible, para ver si el resultado fue casualidad.</p>" +
+      '<div class="stack" role="img" aria-label="Aprobadas ' + fmt(pp, 0) + ' por ciento, no aprobadas ' + fmt(fp, 0) + ' por ciento, sin terminar ' + fmt(op, 0) + ' por ciento">' +
+        '<i style="width:' + pp + '%;background:var(--pos)"></i><i style="width:' + fp + '%;background:var(--neg)"></i><i style="width:' + op + '%;background:var(--warn)"></i></div>' +
+      '<div class="legend"><span style="--c:var(--pos)">Aprobadas: <b class="mono">' + c.pass + " (" + fmt(pp, 0) + '%)</b></span>' +
+      '<span style="--c:var(--neg)">No aprobadas: <b class="mono">' + c.fail + " (" + fmt(fp, 0) + '%)</b></span>' +
+      '<span style="--c:var(--warn)">Sin terminar: <b class="mono">' + c.open + " (" + fmt(op, 0) + "%)</b></span></div>" +
+      (c.pass ? '<p class="muted" style="margin-top:8px">Cuando aprobó, tardó en promedio <b class="mono">' + fmt(daysSum / c.pass, 1) + "</b> días con operaciones.</p>" : "");
+  }
+
+  /* ---------- eventos ---------- */
+  function load(file) {
+    var fr = new FileReader();
+    fr.onload = function () {
+      var res = parseReport(decode(fr.result));
+      var msg = $("msg");
+      if (res.error) { msg.hidden = false; msg.className = "msg bad"; msg.textContent = res.error; return; }
+      state = { trades: res.trades, deposit: res.deposit, meta: res.meta, example: false };
+      $("sSize").value = Math.round(res.deposit) > 0 ? $("sSize").value : 10000;
+      render();
+    };
+    fr.onerror = function () { var msg = $("msg"); msg.hidden = false; msg.className = "msg bad"; msg.textContent = "No pude leer el archivo."; };
+    fr.readAsArrayBuffer(file);
+  }
+  $("pick").addEventListener("click", function () { $("file").click(); });
+  $("file").addEventListener("change", function (e) { if (e.target.files[0]) load(e.target.files[0]); });
+  $("sample").addEventListener("click", function () { var ex = makeExample(); state = { trades: ex.trades, deposit: ex.deposit, meta: ex.meta, example: true }; render(); });
+  var drop = $("drop");
+  ["dragenter", "dragover"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("over"); }); });
+  ["dragleave", "drop"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("over"); }); });
+  drop.addEventListener("drop", function (e) { var f = e.dataTransfer && e.dataTransfer.files[0]; if (f) load(f); });
+  ["sSize", "sTarget", "sDaily", "sMax", "sType", "sDays"].forEach(function (id) { $(id).addEventListener("input", simulate); });
+  var rt; window.addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { if (state.m) render(); }, 150); });
+
+  var ex = makeExample();
+  state = { trades: ex.trades, deposit: ex.deposit, meta: ex.meta, example: true };
+  render();
+})();
+</script>
+
+</body>
+</html>
